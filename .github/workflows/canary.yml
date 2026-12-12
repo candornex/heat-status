@@ -1,0 +1,113 @@
+# The external canary (heat-line ADR-014): every 5 min a test reading through the
+# real ingest URL and the status answer, then the state, the pages and, after two
+# bad runs in a row, one Pushover message to the operator. Never a customer channel.
+#
+# Repository settings it reads (README "Setup"):
+#   variable HEAT_HACCP_INGEST_URL   https://ingest.uzemnaplo.hu (empty: not measured)
+#   secret   HEAT_CANARY_TOKEN       from `make canary-token` in heat-line
+#   secrets  HEAT_PUSHOVER_TOKEN, HEAT_PUSHOVER_USER   (empty: no paging)
+name: canary
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write # the `state` and `gh-pages` branches
+  actions: write # re-enable this workflow daily (GitHub turns idle schedules off)
+
+concurrency:
+  group: canary
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Restore the state
+        run: |
+          {
+            echo "STATE=$RUNNER_TEMP/state.json"
+            echo "SITE=$RUNNER_TEMP/site"
+            echo "PAGES=$RUNNER_TEMP/pages.jsonl"
+          } >> "$GITHUB_ENV"
+          STATE="$RUNNER_TEMP/state.json"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git fetch --quiet --depth 1 origin state 2>/dev/null; then
+            git show FETCH_HEAD:state.json > "$STATE"
+          fi
+
+      - name: Probe and update
+        id: update
+        env:
+          URL: ${{ vars.HEAT_HACCP_INGEST_URL }}
+          HEAT_CANARY_TOKEN: ${{ secrets.HEAT_CANARY_TOKEN }}
+        run: |
+          probe=""
+          if [ -n "$URL" ] && [ -n "$HEAT_CANARY_TOKEN" ]; then
+            probe=$(scripts/probe.sh "$URL" || true)
+          fi
+          echo "probe: ${probe:-not set up}"
+          python3 scripts/status.py --state "$STATE" --site "$SITE" --pages "$PAGES" \
+            --probe "$probe" >> "$GITHUB_OUTPUT"
+
+      - name: Page the operator
+        env:
+          PUSHOVER_TOKEN: ${{ secrets.HEAT_PUSHOVER_TOKEN }}
+          PUSHOVER_USER: ${{ secrets.HEAT_PUSHOVER_USER }}
+        run: |
+          [ -s "$PAGES" ] || exit 0
+          if [ -z "$PUSHOVER_TOKEN" ] || [ -z "$PUSHOVER_USER" ]; then
+            echo "::warning::a page is due but Pushover is not set up"
+            exit 0
+          fi
+          while IFS= read -r line; do
+            curl -sS -m 15 --retry 2 --fail-with-body -o /dev/null \
+              --form-string "token=$PUSHOVER_TOKEN" \
+              --form-string "user=$PUSHOVER_USER" \
+              --form-string "title=$(jq -r .title <<<"$line")" \
+              --form-string "message=$(jq -r .message <<<"$line")" \
+              --form-string "priority=$(jq -r .priority <<<"$line")" \
+              https://api.pushover.net/1/messages.json
+          done < "$PAGES"
+
+      # After the page: a failed send fails the run and keeps the old state, so the
+      # next run pages again.
+      - name: Save the state
+        run: |
+          blob=$(git hash-object -w "$STATE")
+          tree=$(printf '100644 blob %s\tstate.json\n' "$blob" | git mktree)
+          commit=$(git commit-tree "$tree" -m "state")
+          git push --quiet --force origin "$commit:refs/heads/state"
+
+      - name: Publish the pages
+        if: steps.update.outputs.publish == 'true'
+        run: |
+          pages="$RUNNER_TEMP/pages"
+          if git fetch --quiet --depth 1 origin gh-pages 2>/dev/null; then
+            git worktree add --quiet --detach "$pages" FETCH_HEAD
+          else
+            git worktree add --quiet --detach "$pages" HEAD
+            git -C "$pages" checkout --quiet --orphan gh-pages
+            git -C "$pages" rm -rfq .
+          fi
+          find "$pages" -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+          cp -a "$SITE/." "$pages/"
+          git -C "$pages" add -A
+          if git -C "$pages" diff --cached --quiet; then
+            exit 0
+          fi
+          summary=$(jq -r '[.components | to_entries[] | "\(.key) \(.value.state)"] | join(", ")' "$SITE/status.json")
+          git -C "$pages" commit --quiet -m "status: $summary"
+          git -C "$pages" push --quiet origin HEAD:refs/heads/gh-pages
+
+      - name: Keep the schedule enabled
+        if: steps.update.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api --method PUT "repos/$GITHUB_REPOSITORY/actions/workflows/canary.yml/enable"
