@@ -23,18 +23,26 @@ PRODUCTS = {
         "name": "Hűtésnapló",
         "keys_name": "Üzemnapló és Hűtésnapló",
         "verify": "https://uzemnaplo.hu/pdf-ellenorzes",
-        "components": {"ingest": True, "dispatch": True},
+        "components": {
+            "ingest": "Mérések fogadása az érzékelőktől",
+            "dispatch": "Riasztások kiküldése",
+        },
+        "how": "Egy a szolgáltatástól független, külső ellenőrző ötpercenként "
+        "próbamérést küld a rendszernek, és lekérdezi, hogy a riasztások kiküldése "
+        "halad-e. Az oldal állapotváltozáskor és naponta legalább egyszer frissül. "
+        "Ügyféladatot, érzékelőt vagy darabszámot nem mutat, sütit nem használ.",
     },
     "hosegnaplo": {
         "name": "Hőségnapló",
         "keys_name": "Hőségnapló",
         "verify": "https://hosegnaplo.hu/pdf-ellenorzes",
-        "components": {"dispatch": False},
+        "components": {"dispatch": "Értesítések kiküldése a dolgozóknak"},
+        "how": "Egy a szolgáltatástól független, külső ellenőrző ötpercenként "
+        "lekérdezi, hogy a dolgozók értesítése és a protokollnapok ütemezett "
+        "feladatai haladnak-e. Az oldal állapotváltozáskor és naponta legalább "
+        "egyszer frissül. Ügyféladatot, munkahelyet vagy darabszámot nem mutat, "
+        "sütit nem használ.",
     },
-}
-LABELS = {
-    "ingest": "Mérések fogadása az érzékelőktől",
-    "dispatch": "Riasztások kiküldése",
 }
 STATES = {
     "up": ("Működik", "up"),
@@ -80,25 +88,30 @@ def new_state() -> dict:
     return {"version": 1, "components": {}, "months": {}, "heartbeat": "", "site": ""}
 
 
-def probe_values(probe: str) -> dict[str, str]:
+def probe_values(slug: str, probe: str) -> dict[str, str]:
     if not probe.strip():
         return {}
+    components = PRODUCTS[slug]["components"]
     try:
         data = json.loads(probe)
     except ValueError:
-        return {"ingest": "unknown", "dispatch": "unknown"}
+        return dict.fromkeys(components, "unknown")
+    if not isinstance(data, dict):
+        return dict.fromkeys(components, "unknown")
     return {
         k: data.get(k) if data.get(k) in {"up", "down", "unknown"} else "unknown"
-        for k in ("ingest", "dispatch")
+        for k in components
     }
 
 
-def step(state: dict, values: dict[str, str], now: dt.datetime) -> tuple[list, bool]:
+def step(
+    state: dict, values: dict[str, dict[str, str]], now: dt.datetime
+) -> tuple[list, bool]:
     messages, changed = [], False
     for slug, product in PRODUCTS.items():
-        for component, measured in product["components"].items():
+        for component in product["components"]:
             key = f"{slug}/{component}"
-            value = values.get(component, "pending") if measured else "pending"
+            value = values.get(slug, {}).get(component, "pending")
             row = state["components"].setdefault(
                 key, {"state": "pending", "since": iso(now), "bad": 0, "paged": False}
             )
@@ -135,7 +148,7 @@ def message(product: dict, component: str, value: str, row: dict, now: dt.dateti
         title = "zavar" if value == "down" else "nem ellenőrizhető"
         text, priority = f"{STATES[value][0]} {since} óta.", 1
     return {
-        "title": f"{product['name']}: {LABELS[component]} {title}",
+        "title": f"{product['name']}: {product['components'][component]} {title}",
         "message": text,
         "priority": priority,
     }
@@ -187,7 +200,7 @@ def when(text: str) -> str:
 def product_page(slug: str, state: dict, keys: list, now: dt.datetime) -> str:
     product = PRODUCTS[slug]
     rows = []
-    for component in product["components"]:
+    for component, name in product["components"].items():
         row = state["components"].get(f"{slug}/{component}", {"state": "pending"})
         label, css = STATES[row["state"]]
         since = (
@@ -196,7 +209,7 @@ def product_page(slug: str, state: dict, keys: list, now: dt.datetime) -> str:
             else f"<small>{when(row['since'])} óta</small>"
         )
         rows.append(
-            f"<tr><td>{LABELS[component]}</td>"
+            f"<tr><td>{name}</td>"
             f'<td><span class="{css}">{label}</span><br>{since}</td></tr>'
         )
     parts = [
@@ -240,12 +253,8 @@ def product_page(slug: str, state: dict, keys: list, now: dt.datetime) -> str:
     else:
         parts.append("<p>A kulcsok a szolgáltatás indulásával jelennek meg itt.</p>")
     parts.append(
-        '<h2>Hogyan mérünk?</h2><p class="note">Egy a szolgáltatástól független, '
-        "külső ellenőrző ötpercenként próbamérést küld a rendszernek, és lekérdezi, "
-        "hogy a riasztások kiküldése halad-e. Az oldal állapotváltozáskor és naponta "
-        "legalább egyszer frissül. Ügyféladatot, érzékelőt vagy darabszámot nem "
-        f"mutat, sütit nem használ.</p><p><small>Frissítve: {when(iso(now))} · "
-        "Candor Nex Kft.</small></p>"
+        f'<h2>Hogyan mérünk?</h2><p class="note">{product["how"]}</p>'
+        f"<p><small>Frissítve: {when(iso(now))} · Candor Nex Kft.</small></p>"
     )
     return page(f"{product['name']} – állapot", "\n".join(parts))
 
@@ -287,14 +296,17 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--state", type=Path, required=True)
     parser.add_argument("--site", type=Path, required=True)
-    parser.add_argument("--probe", default="")
+    parser.add_argument(
+        "--probe", nargs=2, action="append", default=[], metavar=("PRODUCT", "JSON")
+    )
     parser.add_argument("--pages", type=Path, default=Path("pages.jsonl"))
     parser.add_argument("--now", help="ISO time (tests)")
     args = parser.parse_args()
     now = parse(args.now) if args.now else dt.datetime.now(dt.UTC)
 
     state = json.loads(args.state.read_text()) if args.state.exists() else new_state()
-    messages, changed = step(state, probe_values(args.probe), now)
+    values = {slug: probe_values(slug, probe) for slug, probe in args.probe}
+    messages, changed = step(state, values, now)
     publish = should_publish(state, changed, now)
     keys_file = ROOT / "keys.json"
     keys = json.loads(keys_file.read_text()) if keys_file.exists() else []

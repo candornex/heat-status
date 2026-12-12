@@ -37,16 +37,23 @@ jobs:
       - name: Probe and update
         id: update
         env:
-          URL: ${{ vars.HEAT_INGEST_URL }}
-          HEAT_CANARY_TOKEN: ${{ secrets.HEAT_CANARY_TOKEN }}
+          INGEST_URL: ${{ vars.HEAT_INGEST_URL }}
+          INGEST_TOKEN: ${{ secrets.HEAT_CANARY_TOKEN }}
+          HOSEGNAPLO_URL: ${{ vars.HEAT_HOSEGNAPLO_URL }}
+          HOSEGNAPLO_TOKEN: ${{ secrets.HEAT_HOSEGNAPLO_CANARY_TOKEN }}
         run: |
-          probe=""
-          if [ -n "$URL" ] && [ -n "$HEAT_CANARY_TOKEN" ]; then
-            probe=$(scripts/probe.sh "$URL" || true)
+          hutesnaplo=""
+          if [ -n "$INGEST_URL" ] && [ -n "$INGEST_TOKEN" ]; then
+            hutesnaplo=$(HEAT_CANARY_TOKEN="$INGEST_TOKEN" scripts/probe.sh "$INGEST_URL" || true)
           fi
-          echo "probe: ${probe:-not set up}"
+          hosegnaplo=""
+          if [ -n "$HOSEGNAPLO_URL" ] && [ -n "$HOSEGNAPLO_TOKEN" ]; then
+            hosegnaplo=$(HEAT_CANARY_TOKEN="$HOSEGNAPLO_TOKEN" scripts/probe.sh --web "$HOSEGNAPLO_URL" || true)
+          fi
+          echo "hutesnaplo: ${hutesnaplo:-not set up}"
+          echo "hosegnaplo: ${hosegnaplo:-not set up}"
           python3 scripts/status.py --state "$STATE" --site "$SITE" --pages "$PAGES" \
-            --probe "$probe" >> "$GITHUB_OUTPUT"
+            --probe hutesnaplo "$hutesnaplo" --probe hosegnaplo "$hosegnaplo" >> "$GITHUB_OUTPUT"
 
       - name: Page the operator
         env:

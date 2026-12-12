@@ -2,7 +2,7 @@
 
 Status page of Hűtésnapló and Hőségnapló.
 
-Every 5 minutes the `canary` workflow sends a test reading, reads the service's status, updates the pages and pages the operator after two failed checks in a row.
+Every 5 minutes the `canary` workflow sends a test reading, reads each service's status, updates the pages and pages the operator after two failed checks in a row.
 
 ## Setup
 Settings → Secrets and variables → Actions:
@@ -11,6 +11,8 @@ Settings → Secrets and variables → Actions:
 |---|---|---|
 | Variable | `HEAT_INGEST_URL` | ingest base URL; empty: nothing is measured |
 | Secret | `HEAT_CANARY_TOKEN` | canary token |
+| Variable | `HEAT_HOSEGNAPLO_URL` | Hőségnapló base URL; empty: nothing is measured |
+| Secret | `HEAT_HOSEGNAPLO_CANARY_TOKEN` | Hőségnapló canary token |
 | Secret | `HEAT_PUSHOVER_TOKEN` | Pushover application token |
 | Secret | `HEAT_PUSHOVER_USER` | Pushover user key |
 
