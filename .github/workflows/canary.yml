@@ -92,8 +92,7 @@ jobs:
           if git -C "$pages" diff --cached --quiet; then
             exit 0
           fi
-          summary=$(jq -r '[.components | to_entries[] | "\(.key) \(.value.state)"] | join(", ")' "$SITE/status.json")
-          git -C "$pages" commit --quiet -m "status: $summary"
+          git -C "$pages" commit --quiet -m "status"
           git -C "$pages" push --quiet origin HEAD:refs/heads/gh-pages
 
       - name: Keep the schedule enabled

@@ -245,39 +245,27 @@ def product_page(slug: str, state: dict, keys: list, now: dt.datetime) -> str:
         "hogy a riasztások kiküldése halad-e. Az oldal állapotváltozáskor és naponta "
         "legalább egyszer frissül. Ügyféladatot, érzékelőt vagy darabszámot nem "
         f"mutat, sütit nem használ.</p><p><small>Frissítve: {when(iso(now))} · "
-        '<a href="../">Minden szolgáltatás</a> · Candor Nex Kft.</small></p>'
+        "Candor Nex Kft.</small></p>"
     )
     return page(f"{product['name']} – állapot", "\n".join(parts))
 
 
-def index_page(state: dict, now: dt.datetime) -> str:
-    items = []
-    for slug, product in PRODUCTS.items():
-        values = [
-            state["components"].get(f"{slug}/{c}", {}).get("state", "pending")
-            for c in product["components"]
-        ]
-        bad = [v for v in values if v in BAD]
-        overall = bad[0] if bad else ("up" if "up" in values else "pending")
-        label, css = STATES[overall]
-        items.append(
-            f'<tr><td><a href="{slug}/">{product["name"]}</a></td>'
-            f'<td><span class="{css}">{label}</span></td></tr>'
-        )
+def index_page() -> str:
     body = (
-        "<h1>A szolgáltatások állapota</h1>"
-        f"<table>{''.join(items)}</table>"
-        f"<p><small>Frissítve: {when(iso(now))} · Candor Nex Kft.</small></p>"
+        "<h1>Szolgáltatás állapota</h1>"
+        "<p>Az állapotoldal címét a szolgáltatás ÁSZF-je tartalmazza.</p>"
+        "<p><small>Candor Nex Kft.</small></p>"
     )
-    return page("A szolgáltatások állapota", body)
+    return page("Szolgáltatás állapota", body)
 
 
-def public_status(state: dict, now: dt.datetime) -> dict:
+def public_status(slug: str, state: dict, now: dt.datetime) -> dict:
     return {
         "updated": iso(now),
         "components": {
             key: {"state": row["state"], "since": row["since"]}
             for key, row in sorted(state["components"].items())
+            if key.startswith(f"{slug}/")
         },
     }
 
@@ -285,12 +273,14 @@ def public_status(state: dict, now: dt.datetime) -> dict:
 def render(site: Path, state: dict, keys: list, now: dt.datetime) -> None:
     site.mkdir(parents=True, exist_ok=True)
     (site / ".nojekyll").write_text("")
-    (site / "index.html").write_text(index_page(state, now))
+    (site / "index.html").write_text(index_page())
     for slug in PRODUCTS:
         (site / slug).mkdir(exist_ok=True)
         (site / slug / "index.html").write_text(product_page(slug, state, keys, now))
-    status = json.dumps(public_status(state, now), indent=2, ensure_ascii=False)
-    (site / "status.json").write_text(status + "\n")
+        status = json.dumps(
+            public_status(slug, state, now), indent=2, ensure_ascii=False
+        )
+        (site / slug / "status.json").write_text(status + "\n")
 
 
 def main() -> None:

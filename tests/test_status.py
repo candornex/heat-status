@@ -146,10 +146,29 @@ class Pages(unittest.TestCase):
             self.assertIn(
                 "Mérés hamarosan", (site / "hosegnaplo" / "index.html").read_text()
             )
-            self.assertIn("Zavar", (site / "index.html").read_text())
-            public = json.loads((site / "status.json").read_text())
+            public = json.loads((site / "hutesnaplo" / "status.json").read_text())
             self.assertEqual(public["components"]["hutesnaplo/ingest"]["state"], "down")
             self.assertTrue((site / ".nojekyll").exists())
+            self.assertFalse((site / "status.json").exists())
+
+    def test_no_page_names_the_other_brand(self):
+        state = status.new_state()
+        run(state, UP)
+        names = {slug: p["name"] for slug, p in status.PRODUCTS.items()}
+        for slug in status.PRODUCTS:
+            page = status.product_page(slug, state, [], T0)
+            for other, name in names.items():
+                if other != slug:
+                    self.assertNotIn(name, page)
+                    self.assertNotIn(other, page)
+        root = status.index_page()
+        for slug, name in names.items():
+            self.assertNotIn(name, root)
+            self.assertNotIn(slug, root)
+        self.assertEqual(
+            set(status.public_status("hosegnaplo", state, T0)["components"]),
+            {"hosegnaplo/dispatch"},
+        )
 
     def test_pages_hold_no_script_no_outside_resource_and_escape_keys(self):
         state = status.new_state()
@@ -179,7 +198,7 @@ class Pages(unittest.TestCase):
         ]
         state = status.new_state()
         run(state, UP)
-        text = status.index_page(state, T0) + "".join(
+        text = status.index_page() + "".join(
             status.product_page(slug, state, [], T0) for slug in status.PRODUCTS
         )
         for phrase in never:
