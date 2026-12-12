@@ -1,11 +1,3 @@
-# The external canary (heat-line ADR-014): every 5 min a test reading through the
-# real ingest URL and the status answer, then the state, the pages and, after two
-# bad runs in a row, one Pushover message to the operator. Never a customer channel.
-#
-# Repository settings it reads (README "Setup"):
-#   variable HEAT_HACCP_INGEST_URL   https://ingest.uzemnaplo.hu (empty: not measured)
-#   secret   HEAT_CANARY_TOKEN       from `make canary-token` in heat-line
-#   secrets  HEAT_PUSHOVER_TOKEN, HEAT_PUSHOVER_USER   (empty: no paging)
 name: canary
 
 on:
@@ -14,8 +6,8 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write # the `state` and `gh-pages` branches
-  actions: write # re-enable this workflow daily (GitHub turns idle schedules off)
+  contents: write
+  actions: write
 
 concurrency:
   group: canary
@@ -45,7 +37,7 @@ jobs:
       - name: Probe and update
         id: update
         env:
-          URL: ${{ vars.HEAT_HACCP_INGEST_URL }}
+          URL: ${{ vars.HEAT_INGEST_URL }}
           HEAT_CANARY_TOKEN: ${{ secrets.HEAT_CANARY_TOKEN }}
         run: |
           probe=""
@@ -63,7 +55,7 @@ jobs:
         run: |
           [ -s "$PAGES" ] || exit 0
           if [ -z "$PUSHOVER_TOKEN" ] || [ -z "$PUSHOVER_USER" ]; then
-            echo "::warning::a page is due but Pushover is not set up"
+            echo "::warning::Pushover is not set up"
             exit 0
           fi
           while IFS= read -r line; do
@@ -76,8 +68,6 @@ jobs:
               https://api.pushover.net/1/messages.json
           done < "$PAGES"
 
-      # After the page: a failed send fails the run and keeps the old state, so the
-      # next run pages again.
       - name: Save the state
         run: |
           blob=$(git hash-object -w "$STATE")

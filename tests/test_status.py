@@ -1,4 +1,4 @@
-"""The canary's state rules and pages (scripts/status.py)."""
+"""Tests for scripts/status.py."""
 
 import datetime as dt
 import json
@@ -11,7 +11,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
-import status  # noqa: E402
+import status
 
 T0 = dt.datetime(2027, 5, 10, 8, 0, tzinfo=dt.UTC)
 UP = {"ingest": "up", "dispatch": "up"}
@@ -34,7 +34,7 @@ class Paging(unittest.TestCase):
     def test_recovery_pages_only_after_a_page(self):
         state = status.new_state()
         run(state, {**UP, "dispatch": "unknown"})
-        self.assertEqual(run(state, UP, 5)[0], [])  # a blip: nothing to recover
+        self.assertEqual(run(state, UP, 5)[0], [])
         run(state, {**UP, "dispatch": "down"}, 10)
         run(state, {**UP, "dispatch": "down"}, 15)
         [page], _ = run(state, UP, 20)
@@ -50,14 +50,15 @@ class Paging(unittest.TestCase):
         )
         self.assertEqual(state["months"], {})
 
-    def test_hoseg_dispatch_stays_pending(self):
+    def test_hosegnaplo_dispatch_stays_pending(self):
         state = status.new_state()
         run(state, UP)
         self.assertEqual(state["components"]["hosegnaplo/dispatch"]["state"], "pending")
 
     def test_an_unreadable_probe_is_unknown(self):
         self.assertEqual(
-            status.probe_values("not json"), {"ingest": "unknown", "dispatch": "unknown"}
+            status.probe_values("not json"),
+            {"ingest": "unknown", "dispatch": "unknown"},
         )
         self.assertEqual(status.probe_values('{"ingest": "up"}')["dispatch"], "unknown")
         self.assertEqual(status.probe_values(""), {})
@@ -68,7 +69,7 @@ class Availability(unittest.TestCase):
         count = {"up": 9_995, "total": 10_000, "from": "2027-05-01T00:00:00+02:00"}
         now = dt.datetime(2027, 6, 1, 12, tzinfo=dt.UTC)
         self.assertEqual(status.availability(count, "2027-05", now), "99,95 %")
-        count["up"] = 9_949  # 99.49 %: never shown as 99,50
+        count["up"] = 9_949
         self.assertEqual(status.availability(count, "2027-05", now), "99,49 %")
 
     def test_too_few_runs_is_not_measurable(self):
@@ -118,10 +119,23 @@ class Pages(unittest.TestCase):
                 now = (T0 + dt.timedelta(minutes=5 * minutes)).isoformat()
                 out.append(
                     subprocess.run(
-                        [sys.executable, str(ROOT / "scripts" / "status.py"),
-                         "--state", str(state), "--site", str(site),
-                         "--pages", str(pages), "--probe", probe, "--now", now],
-                        capture_output=True, text=True, check=True,
+                        [
+                            sys.executable,
+                            str(ROOT / "scripts" / "status.py"),
+                            "--state",
+                            str(state),
+                            "--site",
+                            str(site),
+                            "--pages",
+                            str(pages),
+                            "--probe",
+                            probe,
+                            "--now",
+                            now,
+                        ],
+                        capture_output=True,
+                        text=True,
+                        check=True,
                     ).stdout.strip()
                 )
             self.assertEqual(out, ["publish=true", "publish=false"])
@@ -129,7 +143,9 @@ class Pages(unittest.TestCase):
             page = (site / "hutesnaplo" / "index.html").read_text()
             self.assertIn("Zavar", page)
             self.assertIn("Nem ellenőrizhető", page)
-            self.assertIn("Mérés hamarosan", (site / "hosegnaplo" / "index.html").read_text())
+            self.assertIn(
+                "Mérés hamarosan", (site / "hosegnaplo" / "index.html").read_text()
+            )
             self.assertIn("Zavar", (site / "index.html").read_text())
             public = json.loads((site / "status.json").read_text())
             self.assertEqual(public["components"]["hutesnaplo/ingest"]["state"], "down")
@@ -138,7 +154,9 @@ class Pages(unittest.TestCase):
     def test_pages_hold_no_script_no_outside_resource_and_escape_keys(self):
         state = status.new_state()
         run(state, UP)
-        keys = [{"product": "haccp", "kid": "k2027", "public_key_hex": "<b>ab</b>"}]
+        keys = [
+            {"product": "hutesnaplo", "kid": "k2027", "public_key_hex": "<b>ab</b>"}
+        ]
         page = status.product_page("hutesnaplo", state, keys, T0)
         self.assertNotIn("<script", page)
         self.assertNotIn("<link", page)
@@ -146,11 +164,18 @@ class Pages(unittest.TestCase):
         self.assertIn("k2027", page)
         self.assertNotIn("k2027", status.product_page("hosegnaplo", state, keys, T0))
 
-    def test_no_word_from_heat_lines_never_claim_list(self):
+    def test_no_never_claim_phrase(self):
         never = [
-            "NÉBIH-elfogadott", "NÉBIH-jóváhagyott", "NÉBIH-tanúsított",
-            "hatóságilag elismert", "hatóság által elfogadott", "garantál",
-            "kiváltja", "jogi tanácsadás", "bírságmentes", "100%-ban megfelel",
+            "NÉBIH-elfogadott",
+            "NÉBIH-jóváhagyott",
+            "NÉBIH-tanúsított",
+            "hatóságilag elismert",
+            "hatóság által elfogadott",
+            "garantál",
+            "kiváltja",
+            "jogi tanácsadás",
+            "bírságmentes",
+            "100%-ban megfelel",
         ]
         state = status.new_state()
         run(state, UP)

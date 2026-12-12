@@ -1,27 +1,4 @@
-"""One canary run: update the state, decide what to page and publish, render the pages.
-
-    python3 scripts/status.py --state state.json --site site \
-        --probe '{"ingest": "up", "dispatch": "down"}'   # or --probe '' when not set up
-
-Reads `state.json` (the `state` branch's copy, or nothing on the first run) and
-`keys.json`, writes the new `state.json`, the site (`index.html`, one page per
-product, `status.json`), and `pages.jsonl`: one Pushover message per line. Prints
-`publish=true|false` for `$GITHUB_OUTPUT`.
-
-Rules (heat-line ADR-014 §4–§5):
-- A component is `up`, `down` or `unknown` (the status read failed), or `pending`
-  while the canary is not set up for it. `down` and `unknown` are bad.
-- Two bad runs in a row page once; the first good run after a page pages
-  "recovered". One bad run is a blip.
-- The monthly ingest availability counts only runs that happened: up / total. A
-  month with fewer than 80 % of its possible runs (one per 5 min since the month or
-  the measurement began) is "nem mérhető".
-- Publish (a commit to `gh-pages`) when a state changes, once a day (heartbeat), and
-  when this script or `keys.json` changed. Every run's state goes to the `state`
-  branch, so the counts survive between publishes.
-
-Standard library only. No customer, device or count is ever written.
-"""
+"""One canary run: update the state, page and publish decisions, and the pages."""
 
 from __future__ import annotations
 
@@ -37,24 +14,19 @@ from zoneinfo import ZoneInfo
 TZ = ZoneInfo("Europe/Budapest")
 RUN_EVERY = dt.timedelta(minutes=5)
 MIN_COVERAGE = 0.8
-PAGE_AFTER = 2  # bad runs in a row
+PAGE_AFTER = 2
 KEEP_MONTHS = 13
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
-
-# Product pages. `probe` names the components the canary measures today; the rest
-# show "Mérés hamarosan" (ADR-014 §6: Hőségnapló's dispatch comes in step 3).
 PRODUCTS = {
     "hutesnaplo": {
         "name": "Hűtésnapló",
-        "keys": "haccp",  # the signing key's product (heat-line `signing_keys`)
         "keys_name": "Üzemnapló és Hűtésnapló",
         "verify": "https://uzemnaplo.hu/pdf-ellenorzes",
         "components": {"ingest": True, "dispatch": True},
     },
     "hosegnaplo": {
         "name": "Hőségnapló",
-        "keys": "hoseg",
         "keys_name": "Hőségnapló",
         "verify": "https://hosegnaplo.hu/pdf-ellenorzes",
         "components": {"dispatch": False},
@@ -74,7 +46,6 @@ BAD = {"down", "unknown"}
 
 
 def site_version() -> str:
-    """What the pages are made from, besides the state: this script and the keys."""
     digest = hashlib.sha256((HERE / "status.py").read_bytes())
     keys = ROOT / "keys.json"
     if keys.exists():
@@ -105,15 +76,11 @@ def month_bounds(key: str) -> tuple[dt.datetime, dt.datetime]:
     return start, end
 
 
-# --- the state ---------------------------------------------------------------------
-
-
 def new_state() -> dict:
     return {"version": 1, "components": {}, "months": {}, "heartbeat": "", "site": ""}
 
 
 def probe_values(probe: str) -> dict[str, str]:
-    """The probe's JSON line; anything unreadable is `unknown` for both."""
     if not probe.strip():
         return {}
     try:
@@ -127,7 +94,6 @@ def probe_values(probe: str) -> dict[str, str]:
 
 
 def step(state: dict, values: dict[str, str], now: dt.datetime) -> tuple[list, bool]:
-    """Apply one run. Returns the Pushover messages and whether a state changed."""
     messages, changed = [], False
     for slug, product in PRODUCTS.items():
         for component, measured in product["components"].items():
@@ -176,8 +142,6 @@ def message(product: dict, component: str, value: str, row: dict, now: dt.dateti
 
 
 def availability(count: dict, key: str, now: dt.datetime) -> str:
-    """`99,97 %`, or `nem mérhető` below the coverage floor. Rounded down, so a
-    number never reads better than it was."""
     start, end = month_bounds(key)
     begin = max(start, parse(count["from"]))
     possible = max(1, math.floor((min(end, now) - begin) / RUN_EVERY))
@@ -195,8 +159,6 @@ def should_publish(state: dict, changed: bool, now: dt.datetime) -> bool:
         state["heartbeat"], state["site"] = today, version
     return publish
 
-
-# --- the pages ---------------------------------------------------------------------
 
 STYLE = """
 body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;max-width:44rem;
@@ -229,7 +191,9 @@ def product_page(slug: str, state: dict, keys: list, now: dt.datetime) -> str:
         row = state["components"].get(f"{slug}/{component}", {"state": "pending"})
         label, css = STATES[row["state"]]
         since = (
-            "" if row["state"] == "pending" else f"<small>{when(row['since'])} óta</small>"
+            ""
+            if row["state"] == "pending"
+            else f"<small>{when(row['since'])} óta</small>"
         )
         rows.append(
             f"<tr><td>{LABELS[component]}</td>"
@@ -257,7 +221,7 @@ def product_page(slug: str, state: dict, keys: list, now: dt.datetime) -> str:
             "hónapban az ellenőrzések kevesebb mint 80 %-a futott le, az érték "
             "„nem mérhető”.</p>",
         ]
-    own = [k for k in keys if k.get("product") == product["keys"]]
+    own = [k for k in keys if k.get("product") == slug]
     parts.append("<h2>A PDF-ek aláírásának nyilvános kulcsai</h2>")
     if own:
         items = "".join(
@@ -346,7 +310,9 @@ def main() -> None:
     keys = json.loads(keys_file.read_text()) if keys_file.exists() else []
     render(args.site, state, keys, now)
     args.state.write_text(json.dumps(state, indent=2, ensure_ascii=False) + "\n")
-    args.pages.write_text("".join(json.dumps(m, ensure_ascii=False) + "\n" for m in messages))
+    args.pages.write_text(
+        "".join(json.dumps(m, ensure_ascii=False) + "\n" for m in messages)
+    )
     print(f"publish={'true' if publish else 'false'}")
 
 
