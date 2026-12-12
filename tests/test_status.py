@@ -14,7 +14,12 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import status
 
 T0 = dt.datetime(2027, 5, 10, 8, 0, tzinfo=dt.UTC)
-UP = {"ingest": "up", "dispatch": "up"}
+HUTES_UP = {"ingest": "up", "dispatch": "up"}
+UP = {"hutesnaplo": HUTES_UP}
+
+
+def hutes(**values):
+    return {"hutesnaplo": {**HUTES_UP, **values}}
 
 
 def run(state, values, minutes=0):
@@ -25,18 +30,18 @@ class Paging(unittest.TestCase):
     def test_one_bad_run_is_a_blip_two_page_once(self):
         state = status.new_state()
         run(state, UP)
-        self.assertEqual(run(state, {**UP, "ingest": "down"}, 5)[0], [])
-        [page], _ = run(state, {**UP, "ingest": "down"}, 10)
+        self.assertEqual(run(state, hutes(ingest="down"), 5)[0], [])
+        [page], _ = run(state, hutes(ingest="down"), 10)
         self.assertEqual(page["priority"], 1)
         self.assertIn("Mérések fogadása", page["title"])
-        self.assertEqual(run(state, {**UP, "ingest": "down"}, 15)[0], [])
+        self.assertEqual(run(state, hutes(ingest="down"), 15)[0], [])
 
     def test_recovery_pages_only_after_a_page(self):
         state = status.new_state()
-        run(state, {**UP, "dispatch": "unknown"})
+        run(state, hutes(dispatch="unknown"))
         self.assertEqual(run(state, UP, 5)[0], [])
-        run(state, {**UP, "dispatch": "down"}, 10)
-        run(state, {**UP, "dispatch": "down"}, 15)
+        run(state, hutes(dispatch="down"), 10)
+        run(state, hutes(dispatch="down"), 15)
         [page], _ = run(state, UP, 20)
         self.assertEqual(page["priority"], 0)
         self.assertIn("helyreállt", page["title"])
@@ -50,18 +55,40 @@ class Paging(unittest.TestCase):
         )
         self.assertEqual(state["months"], {})
 
-    def test_hosegnaplo_dispatch_stays_pending(self):
+    def test_hosegnaplo_is_pending_without_its_probe(self):
         state = status.new_state()
         run(state, UP)
         self.assertEqual(state["components"]["hosegnaplo/dispatch"]["state"], "pending")
+        self.assertNotIn("hosegnaplo/ingest", state["components"])
+
+    def test_hosegnaplo_dispatch_pages_on_its_own(self):
+        state = status.new_state()
+        hosegnaplo_down = {**UP, "hosegnaplo": {"dispatch": "down"}}
+        run(state, {**UP, "hosegnaplo": {"dispatch": "up"}})
+        self.assertEqual(run(state, hosegnaplo_down, 5)[0], [])
+        [page], _ = run(state, hosegnaplo_down, 10)
+        self.assertEqual(
+            page["title"], "Hőségnapló: Értesítések kiküldése a dolgozóknak zavar"
+        )
+        self.assertEqual(state["components"]["hutesnaplo/dispatch"]["state"], "up")
+        self.assertEqual(set(state["months"]["2027-05"]), {"hutesnaplo/ingest"})
 
     def test_an_unreadable_probe_is_unknown(self):
         self.assertEqual(
-            status.probe_values("not json"),
+            status.probe_values("hutesnaplo", "not json"),
             {"ingest": "unknown", "dispatch": "unknown"},
         )
-        self.assertEqual(status.probe_values('{"ingest": "up"}')["dispatch"], "unknown")
-        self.assertEqual(status.probe_values(""), {})
+        self.assertEqual(
+            status.probe_values("hutesnaplo", '{"ingest": "up"}')["dispatch"],
+            "unknown",
+        )
+        self.assertEqual(status.probe_values("hutesnaplo", ""), {})
+        self.assertEqual(
+            status.probe_values("hosegnaplo", '{"dispatch": "up"}'), {"dispatch": "up"}
+        )
+        self.assertEqual(
+            status.probe_values("hosegnaplo", "[]"), {"dispatch": "unknown"}
+        )
 
 
 class Availability(unittest.TestCase):
@@ -80,7 +107,7 @@ class Availability(unittest.TestCase):
     def test_a_month_counts_from_the_first_run(self):
         state = status.new_state()
         for i in range(12):
-            run(state, UP if i else {**UP, "ingest": "down"}, 5 * i)
+            run(state, UP if i else hutes(ingest="down"), 5 * i)
         [count] = state["months"]["2027-05"].values()
         self.assertEqual((count["up"], count["total"]), (11, 12))
         now = T0 + dt.timedelta(minutes=60)
@@ -129,7 +156,11 @@ class Pages(unittest.TestCase):
                             "--pages",
                             str(pages),
                             "--probe",
+                            "hutesnaplo",
                             probe,
+                            "--probe",
+                            "hosegnaplo",
+                            "",
                             "--now",
                             now,
                         ],
@@ -169,6 +200,16 @@ class Pages(unittest.TestCase):
             set(status.public_status("hosegnaplo", state, T0)["components"]),
             {"hosegnaplo/dispatch"},
         )
+
+    def test_each_page_says_how_its_own_product_is_measured(self):
+        state = status.new_state()
+        run(state, UP)
+        hutesnaplo_page = status.product_page("hutesnaplo", state, [], T0)
+        hosegnaplo_page = status.product_page("hosegnaplo", state, [], T0)
+        self.assertIn("próbamérést", hutesnaplo_page)
+        self.assertNotIn("próbamérést", hosegnaplo_page)
+        self.assertIn("Értesítések kiküldése a dolgozóknak", hosegnaplo_page)
+        self.assertNotIn("Mérések fogadása", hosegnaplo_page)
 
     def test_pages_hold_no_script_no_outside_resource_and_escape_keys(self):
         state = status.new_state()
